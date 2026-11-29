@@ -7,39 +7,43 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-
     env:
       QT_QPA_PLATFORM: offscreen
 
-    defaults:
-      run:
-        working-directory: MCCAD   # carpeta donde está pyproject.toml
-
     steps:
-      - name: Descargar el repositorio
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Configurar Python 3.11
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: MCCAD/pyproject.toml
 
       - name: Instalar dependencias
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" pyinstaller
 
-      - name: Ejecutar pruebas
+      - name: Pruebas
         run: pytest -q
 
-      - name: Empaquetar el repositorio en ZIP
+      - name: Crear el ejecutable
+        run: pyinstaller --onefile --name mccad --collect-all OCP mccad/__main__.py
+
+      - name: Probar el ejecutable
+        run: .\dist\mccad.exe --selftest --out salida_ci
+
+      - name: Subir el ejecutable
+        uses: actions/upload-artifact@v4
+        with:
+          name: MCCAD-windows
+          path: dist/mccad.exe
+          if-no-files-found: error
+
+      - name: Empaquetar el código fuente
         run: git archive --format=zip --output=MCCAD-source.zip HEAD
 
-      - name: Subir el ZIP como artefacto
+      - name: Subir el código fuente
         uses: actions/upload-artifact@v4
         with:
           name: MCCAD-source
-          path: MCCAD/MCCAD-source.zip
-          if-no-files-found: error
+          path: MCCAD-source.zip

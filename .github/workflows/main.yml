@@ -1,71 +1,47 @@
-name: build
+import argparse
+import os
+import sys
 
-on:
-  push:
-  pull_request:
-  workflow_dispatch:
+from . import __version__
 
-jobs:
-  build:
-    runs-on: windows-latest
-    env:
-      QT_QPA_PLATFORM: offscreen
 
-    steps:
-      - name: Descargar el repositorio
-        uses: actions/checkout@v4
+def selftest(outdir):
+    from .core.geom import volume
+    from .core.tree import Feature, FeatureTree
+    from .io import exchange
+    from .io.mesh import read_stl, validate_mesh
 
-      - name: Configurar Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+    os.makedirs(outdir, exist_ok=True)
+    t = FeatureTree()
+    t.parameters = {"w": 40, "h": 20, "d": 10, "r": "h/4"}
+    t.add_feature(Feature("S1", "sketch", {"plane": "XY", "entities": [{"type": "rect", "w": "w", "h": "h"}]}))
+    t.add_feature(Feature("E1", "extrude", {"sketch": "S1", "depth": "d"}))
+    t.add_feature(Feature("S2", "sketch", {"plane": "XY", "entities": [{"type": "circle", "r": "r"}]}))
+    t.add_feature(Feature("C1", "extrude", {"sketch": "S2", "depth": "d", "mode": "cut"}))
+    body = t.regenerate()
+    if t.errors:
+        print("ERROR:", t.errors)
+        return 1
+    exchange.export_step(body, os.path.join(outdir, "placa.step"))
+    exchange.export_stl(body, os.path.join(outdir, "placa.stl"))
+    exchange.export_3mf(body, os.path.join(outdir, "placa.3mf"))
+    r = validate_mesh(*read_stl(os.path.join(outdir, "placa.stl")))
+    print(f"MCCAD {__version__} - autotest OK")
+    print(f"Volumen: {volume(body):.2f} mm3 | malla estanca: {r['watertight']} | archivos en: {os.path.abspath(outdir)}")
+    return 0 if r["watertight"] else 1
 
-      - name: Detectar la carpeta del proyecto
-        shell: pwsh
-        run: |
-          $p = Get-ChildItem -Recurse -Filter pyproject.toml |
-               Where-Object { $_.FullName -notmatch '\\(\.venv|node_modules|\.git)\\' } |
-               Select-Object -First 1
-          if (-not $p) {
-            Write-Host "Archivos del repositorio:"
-            Get-ChildItem -Recurse -Depth 2 | Select-Object -ExpandProperty FullName
-            Write-Error "No se encontro pyproject.toml en el repositorio. Subelo (junto con mccad/ y tests/)."
-            exit 1
-          }
-          Write-Host "Proyecto en: $($p.DirectoryName)"
-          "PROJECT_DIR=$($p.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Instalar dependencias
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" pyinstaller
+def main():
+    ap = argparse.ArgumentParser(prog="mccad")
+    ap.add_argument("--selftest", action="store_true", help="crea una pieza de prueba y exporta STEP/STL/3MF")
+    ap.add_argument("--out", default="mccad_salida")
+    a = ap.parse_args()
+    if a.selftest or len(sys.argv) == 1:   # doble clic en el .exe = autotest
+        code = selftest(a.out)
+        if len(sys.argv) == 1:
+            input("\nPulsa Enter para cerrar...")
+        sys.exit(code)
 
-      - name: Ejecutar pruebas
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: pytest -q
 
-      - name: Crear el ejecutable
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: pyinstaller --onefile --name mccad --collect-all OCP run_mccad.py
-
-      - name: Probar el ejecutable
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: .\dist\mccad.exe --selftest --out salida_ci
-
-      - name: Subir el ejecutable
-        uses: actions/upload-artifact@v4
-        with:
-          name: MCCAD-windows
-          path: ${{ env.PROJECT_DIR }}/dist/mccad.exe
-          if-no-files-found: error
-
-      - name: Empaquetar el codigo fuente
-        run: git archive --format=zip --output=MCCAD-source.zip HEAD
-
-      - name: Subir el codigo fuente
-        uses: actions/upload-artifact@v4
-        with:
-          name: MCCAD-source
-          path: MCCAD-source.zip
-          if-no-files-found: error
+if __name__ == "__main__":
+    main()
